@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -66,7 +67,8 @@ class CameraHostController(
             val provider = try {
                 cameraProviderFuture.get()
             } catch (t: Throwable) {
-                _cameraError.value = "Camera initialisation failed: ${t.message}"
+                PrivacyLog.e("CameraX init failed", t)
+                _cameraError.value = "Unable to start the camera service. Restart LENSORA and try again."
                 return@addListener
             }
             val preview = Preview.Builder().build().also { p ->
@@ -74,6 +76,10 @@ class CameraHostController(
             }
             val analysis = buildAnalysis()
             try {
+                if (!hasCameraPermission()) {
+                    _cameraError.value = "Camera permission is required. Grant it and retry."
+                    return@addListener
+                }
                 provider.unbindAll()
                 currentCamera = provider.bindToLifecycle(
                     lifecycleOwner,
@@ -83,9 +89,16 @@ class CameraHostController(
                 )
                 _torchOn.value = false
                 _torchAvailable.value = currentCamera?.cameraInfo?.hasFlashUnit() ?: false
+            } catch (t: SecurityException) {
+                PrivacyLog.e("Camera permission denied at bind", t)
+                _cameraError.value = "Camera permission is required. Grant it in Settings and retry."
             } catch (t: Throwable) {
                 PrivacyLog.e("Camera bind failed", t)
-                _cameraError.value = "Could not start camera preview"
+                _cameraError.value = when {
+                    t.message?.contains("in use", ignoreCase = true) == true -> "Camera is in use by another app. Close it and retry."
+                    t.message?.contains("unavailable", ignoreCase = true) == true || t.message?.contains("not found", ignoreCase = true) == true -> "No usable camera found on this device."
+                    else -> "Could not start the camera preview."
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -111,6 +124,18 @@ class CameraHostController(
     }
 
     fun hasFlash(): Boolean = currentCamera?.cameraInfo?.hasFlashUnit() ?: false
+
+    /** Retries CameraX binding after a transient failure while the screen is still alive. */
+    fun retry() {
+        if (executor.isShutdown) return
+        started = false
+        _cameraError.value = null
+        start()
+    }
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
 
     fun release() {
         started = false
