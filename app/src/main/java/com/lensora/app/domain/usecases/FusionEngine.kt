@@ -7,6 +7,7 @@ import com.lensora.app.domain.detection.Evidence
 import com.lensora.app.domain.detection.EvidenceType
 import com.lensora.app.domain.detection.Finding
 import com.lensora.app.domain.detection.ModuleRunStatus
+import com.lensora.app.domain.detection.ValidationStatus
 import com.lensora.app.domain.scoring.ConfidenceCalibrator
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,16 +32,23 @@ data class FusionOutput(
     val score: Float,
     val summary: String,
     val findings: List<Finding>,
-    val moduleStatus: Map<DetectionSource, ModuleRunStatus>
+    val moduleStatus: Map<DetectionSource, ModuleRunStatus>,
+    val cameraIndicatorCategories: Int = 0,
+    val contextObservations: Int = 0
 )
 
 /**
  * Evidence-based fusion engine.
  *
- * 1. Normalises and de-duplicates evidence per independent category.
- * 2. Treats camera-sourced detectors (optical, infrared, AI) as a single
- *    correlated category: their scores are never added together.
- * 3. Calibrates a priority tier and produces explainable findings.
+ * 1. Only evidence explicitly marked [Evidence.supportsCameraFinding] can raise
+ *    the investigation priority. Context observations (a detected chair, a
+ *    reachable printer, a paired headset, a lens reflection that lacks a
+ *    suspicious structure) are reported but cannot be counted as camera proof.
+ * 2. Camera-sourced detectors (optical, infrared, specialised AI) share one
+ *    camera: they are treated as a single correlated category and their scores
+ *    are never added together.
+ * 3. A category contributes to MODERATE/HIGH only when its strongest
+ *    observation reaches [ValidationStatus.MODERATE].
  */
 @Singleton
 class FusionEngine @Inject constructor() {
@@ -48,55 +56,51 @@ class FusionEngine @Inject constructor() {
     private val calibrator = ConfidenceCalibrator
 
     fun fuse(input: FusionInput, sessionId: String): FusionOutput {
-        val now = System.currentTimeMillis()
         val deduped = deduplicate(input.allEvidence)
-        val categories = deduped.mapNotNull { categoryOf(it) }.toSet()
+        val cameraEvidence = deduped.filter { it.supportsCameraFinding }
+        val contextOnly = deduped.filterNot { it.supportsCameraFinding }
 
-        val cameraVisual = deduped.filter { categoryOf(it) == EvidenceCategory.CAMERA_VISUAL }
-        val hasStrongCameraVisual = cameraVisual.any { (it.confidence ?: 0f) >= 0.6f }
+        val categories: Map<EvidenceCategory, Evidence> = cameraEvidence
+            .mapNotNull { ev -> categoryOf(ev)?.let { it to ev } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, evs) -> evs.maxByOrNull { confidenceOf(it) }!! }
 
-        val findings = deduped.map { ev ->
-            Finding(
-                sessionId = sessionId,
-                source = ev.source,
-                evidenceType = ev.evidenceType,
-                observation = ev.observation,
-                explanation = explain(ev, categories),
-                timestamp = ev.timestamp,
-                confidence = ev.confidence,
-                deviceInfo = ev.deviceInfo,
-                coordinates = ev.coordinates,
-                limitations = ev.limitations
-            )
-        }
+        val strongest = categories.values
+            .maxByOrNull { confidenceOf(it) }
+            ?.validation ?: ValidationStatus.UNVERIFIED
+        val quality = if (categories.isEmpty()) 0f else
+            categories.values.map { confidenceOf(it) }.average().toFloat()
 
-        val supportedSources = DetectionSource.entries.filter { s ->
+        val executedSources = DetectionSource.entries.filter { s ->
             s != DetectionSource.FUSION &&
                 (input.moduleStatus[s] == ModuleRunStatus.COMPLETED ||
                     input.moduleStatus[s] == ModuleRunStatus.RUNNING)
         }
-        val executedCategories = supportedSources.mapNotNull { categoryOfSource(it) }.toSet()
-
-        val quality = if (deduped.isEmpty()) 0f else
-            deduped.map { it.confidence ?: 0f }.average().toFloat()
+        val totalSupportedCategories = executedSources.mapNotNull { categoryOfSource(it) }.toSet().size
 
         val calibrated = calibrator.calibrate(
             independentCategories = categories.size,
-            totalSupportedCategories = executedCategories.size,
+            totalSupportedCategories = totalSupportedCategories,
             evidenceQuality = quality,
-            hasStrongCameraVisual = hasStrongCameraVisual
+            strongestCategory = strongest,
+            hasCameraVisual = categories.containsKey(EvidenceCategory.CAMERA_VISUAL)
         )
+
+        val findings = deduped.map { ev -> toFinding(ev, sessionId) }
 
         val summary = buildString {
             append(calibrated.reason)
             if (categories.isNotEmpty()) {
-                append(" Evidence categories: ")
-                append(categories.joinToString(", ") { it.label })
+                append(" Camera indicator categories: ")
+                append(categories.keys.joinToString(", ") { it.label })
                 append(".")
             }
-            val limitations = input.allEvidence.flatMap { ev ->
-                if (ev.limitations != null) listOf(ev.limitations) else emptyList()
-            }.distinct()
+            if (contextOnly.isNotEmpty()) {
+                append(" ")
+                append(contextOnly.size)
+                append(" context observation(s) were recorded but are not camera evidence.")
+            }
+            val limitations = input.allEvidence.mapNotNull { it.limitations }.distinct()
             if (limitations.isNotEmpty()) {
                 append(" Note: ").append(limitations.take(2).joinToString(" "))
             }
@@ -107,13 +111,41 @@ class FusionEngine @Inject constructor() {
             score = calibrated.score,
             summary = summary,
             findings = findings,
-            moduleStatus = input.moduleStatus
+            moduleStatus = input.moduleStatus,
+            cameraIndicatorCategories = categories.size,
+            contextObservations = contextOnly.size
         )
     }
 
-    private fun categoryOf(evidence: Evidence): EvidenceCategory? = categoryOfSource(evidence.source) ?: when (evidence.evidenceType) {
-        EvidenceType.IP_CAMERA_INDICATOR -> EvidenceCategory.NETWORK
-        else -> null
+    private fun confidenceOf(ev: Evidence): Float = (ev.confidence ?: 0f).coerceIn(0f, 1f)
+
+    private fun toFinding(ev: Evidence, sessionId: String): Finding = Finding(
+        sessionId = sessionId,
+        source = ev.source,
+        evidenceType = ev.evidenceType,
+        observation = ev.observation,
+        explanation = explain(ev),
+        timestamp = ev.timestamp,
+        confidence = ev.confidence,
+        priority = ev.validation,
+        hardwareStatus = ev.hardwareSupport,
+        supportsCameraFinding = ev.supportsCameraFinding,
+        deviceInfo = ev.deviceInfo,
+        coordinates = ev.coordinates,
+        limitations = ev.limitations
+    )
+
+    private fun categoryOf(evidence: Evidence): EvidenceCategory? = when (evidence.source) {
+        DetectionSource.OPTICAL, DetectionSource.INFRARED -> EvidenceCategory.CAMERA_VISUAL
+        DetectionSource.AI -> EvidenceCategory.CAMERA_VISUAL
+        DetectionSource.MAGNETIC -> EvidenceCategory.MAGNETIC
+        DetectionSource.NETWORK -> EvidenceCategory.NETWORK
+        DetectionSource.BLUETOOTH -> EvidenceCategory.BLUETOOTH
+        DetectionSource.RF -> EvidenceCategory.RF
+        DetectionSource.FUSION -> when (evidence.evidenceType) {
+            EvidenceType.IP_CAMERA_INDICATOR -> EvidenceCategory.NETWORK
+            else -> null
+        }
     }
 
     private fun categoryOfSource(source: DetectionSource): EvidenceCategory? = when (source) {
@@ -127,30 +159,34 @@ class FusionEngine @Inject constructor() {
 
     /** Merge same-category evidence pointing to the same coarse region. */
     private fun deduplicate(evidence: List<Evidence>): List<Evidence> {
-        val buckets = HashMap<String, MutableList<Evidence>>()
+        val buckets = LinkedHashMap<String, MutableList<Evidence>>()
         for (ev in evidence) {
             val cat = categoryOf(ev)
             val coord = ev.coordinates
             val key = if (coord != null) {
                 val gx = (coord[0] * 8).toInt()
                 val gy = (coord[1] * 8).toInt()
-                "${cat?.name}|$gx,$gy"
+                "${cat?.name}|$gx,$gy|${ev.evidenceType}"
             } else {
-                "${cat?.name}|none"
+                "${cat?.name}|none|${ev.evidenceType}|${ev.deviceInfo ?: ev.observation.take(16)}"
             }
             buckets.getOrPut(key) { ArrayList() }.add(ev)
         }
         return buckets.values.map { bucket ->
-            bucket.maxByOrNull { it.confidence ?: 0f } ?: bucket.first()
+            bucket.maxByOrNull { confidenceOf(it) } ?: bucket.first()
         }
     }
 
-    private fun explain(evidence: Evidence, categories: Set<EvidenceCategory>): String = buildString {
-        append("Flagged by ").append(evidence.source.label)
-        append(". ").append(evidence.evidenceType.description)
-        if (evidence.confidence != null) {
-            append(" Confidence ").append((evidence.confidence * 100).toInt()).append("% (heuristic, not detection proof)")
+    private fun explain(ev: Evidence): String = buildString {
+        append("Flagged by ").append(ev.source.label).append(". ")
+        append(ev.evidenceType.description).append(". ")
+        append("Priority ").append(ev.validation.label).append(" (investigation priority, not proof). ")
+        if (ev.reasons.isNotEmpty()) {
+            append("Why: ").append(ev.reasons.joinToString("; ")).append(". ")
         }
-        append(". ").append(evidence.observation)
+        if (!ev.supportsCameraFinding) {
+            append("Context observation only - it does not raise the camera investigation priority. ")
+        }
+        append(ev.observation)
     }
 }

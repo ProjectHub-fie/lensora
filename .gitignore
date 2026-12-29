@@ -12,3 +12,7 @@
 keystore.properties
 /app/src/main/assets/models/*.tflite
 /.kotlin/
+
+# Release signing material stays out of version control
+*.jks
+/keystore/

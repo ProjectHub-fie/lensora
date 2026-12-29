@@ -12,8 +12,9 @@ fun OpticalScanScreen(
 ) {
     CameraScanScreen(
         title = "Optical lens scan",
-        description = "Detects bright, circular reflection candidates typical of lens glass. " +
-            "Sweep the room slowly and use the flashlight to spot reflections on lenses, screens and glossy objects.",
+        description = "Measures small, round, high-contrast features in the live image: bright " +
+            "specular reflections and dark lens-like apertures. Sweep slowly, use the flashlight and " +
+            "inspect every candidate by hand. Reflections are shown separately and never counted as cameras.",
         captureSeconds = 12,
         viewModel = viewModel,
         onBack = onBack,

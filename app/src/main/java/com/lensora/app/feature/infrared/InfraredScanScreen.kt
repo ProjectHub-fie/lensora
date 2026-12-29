@@ -12,12 +12,13 @@ fun InfraredScanScreen(
 ) {
     CameraScanScreen(
         title = "Infrared analysis",
-        description = "Looks for bright, purple-tinted spots that appear when IR light leaks into the image. " +
-            "Most rear cameras have IR-cut filters; front cameras often do not. " +
-            "Test with a TV remote before interpreting results.",
+        description = "Measures real magenta/violet point emitters in the live image. Run the " +
+            "IR compatibility test with a TV remote first: most rear cameras have an IR-cut filter, " +
+            "so a purple spot is colour evidence only until this camera proves it can see infrared.",
         captureSeconds = 10,
         viewModel = viewModel,
         onBack = onBack,
-        onFinished = onFinished
+        onFinished = onFinished,
+        irTestEnabled = true
     )
 }

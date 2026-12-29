@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -92,11 +94,11 @@ class FullScanCoordinator @Inject constructor(
         try {
             // ---- 1. Camera-based modules (sequential: cameras cannot run concurrently) ----
             if (cameraGranted && caps.hasCamera) {
-                runCameraModule(bus, DetectionSource.OPTICAL, opticalProcessor, settings, 12_000L, allEvidence, finalStatus, sessionId)
+                runCameraModule(bus, DetectionSource.OPTICAL, opticalProcessor, settings, 12_000L, allEvidence, finalStatus)
                 checkPause()
-                runCameraModule(bus, DetectionSource.INFRARED, infraredProcessor, settings, 10_000L, allEvidence, finalStatus, sessionId)
+                runCameraModule(bus, DetectionSource.INFRARED, infraredProcessor, settings, 10_000L, allEvidence, finalStatus)
                 checkPause()
-                runCameraModule(bus, DetectionSource.AI, aiProcessor, settings, 10_000L, allEvidence, finalStatus, sessionId)
+                runCameraModule(bus, DetectionSource.AI, aiProcessor, settings, 10_000L, allEvidence, finalStatus)
                 checkPause()
             } else {
                 finalStatus[DetectionSource.OPTICAL] = ModuleRunStatus.UNSUPPORTED
@@ -197,36 +199,51 @@ class FullScanCoordinator @Inject constructor(
         settings: UserSettings,
         durationMs: Long,
         evidenceOut: ArrayList<Evidence>,
-        status: MutableMap<DetectionSource, ModuleRunStatus>,
-        sessionId: String
+        status: MutableMap<DetectionSource, ModuleRunStatus>
     ) {
         status[source] = ModuleRunStatus.RUNNING
         _state.value = _state.value.copy(currentModule = source, moduleStatus = status, message = "Running ${source.label}...")
         processor.reset()
-        var frameIndex = 0L
+        (processor as? com.lensora.app.data.detection.IrCapabilityProbe)?.onActiveCameraChanged()
+        val frames = AtomicInteger(0)
+        val hardwareOk = AtomicBoolean(true)
         bus.consumer = { image ->
             try {
-                if (ImageProxyUtils.isSupported(image)) {
-                    val gray = ImageProxyUtils.toGrayscale(image)
-                    val rgb = ImageProxyUtils.toRgb(image)
-                    val result = processor.process(rgb, gray, image.width, image.height, frameIndex++, settings)
+                val frame = ImageProxyUtils.extract(
+                    image = image,
+                    needRgb = processor.requiresRgb,
+                    mirror = bus.mirrorFrames
+                )
+                if (frame != null) {
+                    val result = processor.process(frame, settings)
+                    frames.incrementAndGet()
+                    if (!result.hardwareSupported) hardwareOk.set(false)
                     if (result.evidence.isNotEmpty()) {
                         synchronized(evidenceOut) { evidenceOut.addAll(result.evidence) }
                     }
                 }
             } catch (t: Throwable) {
-                // single bad frame must not kill the scan
+                // a single bad frame must not kill the scan
             }
         }
         delay(durationMs)
         bus.consumer = null
-        status[source] = ModuleRunStatus.COMPLETED
+        status[source] = when {
+            frames.get() == 0 -> ModuleRunStatus.FAILED
+            !hardwareOk.get() -> ModuleRunStatus.UNSUPPORTED
+            else -> ModuleRunStatus.COMPLETED
+        }
         val collected: Int
         synchronized(evidenceOut) { collected = countFor(evidenceOut, source) }
+        val reason = when (status[source]) {
+            ModuleRunStatus.FAILED -> "no camera frames were delivered"
+            ModuleRunStatus.UNSUPPORTED -> "hardware capability reported as unsupported"
+            else -> "completed"
+        }
         _state.value = _state.value.copy(
             currentModule = null,
             moduleStatus = status,
-            message = "${source.label} completed (${collected} finding(s))."
+            message = "${source.label} $reason (${collected} finding(s), ${frames.get()} frames)."
         )
     }
 

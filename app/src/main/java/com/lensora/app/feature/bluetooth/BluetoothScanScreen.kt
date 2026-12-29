@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,14 +45,25 @@ fun BluetoothScanScreen(
         ScanTopBar("Bluetooth", onBack)
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             InfoBanner(
-                "Finds classic, discoverable Bluetooth devices in range. Most hidden cameras are not " +
-                    "Bluetooth-discoverable, so an empty result is normal and not evidence."
+                "Finds classic, discoverable Bluetooth devices. Most hidden cameras are not " +
+                    "discoverable, so an empty result is normal and is not evidence that none exist."
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             when {
-                !permission.allGranted -> SecondaryButton("Grant Bluetooth scan permission") { permission.request() }
+                !permission.allGranted -> {
+                    SecondaryButton("Grant Bluetooth scan permission") { permission.request() }
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton("Open app settings") { permission.openSettings() }
+                }
                 ui.running -> LoadingSpinner("Discovering nearby Bluetooth devices…")
                 else -> LensoraButton("Start Bluetooth discovery") { viewModel.startScan() }
+            }
+            if (!ui.adapterAvailable) {
+                Spacer(Modifier.height(10.dp))
+                InfoBanner("Bluetooth is unsupported on this device. Status: UNSUPPORTED.")
+            } else if (!ui.adapterEnabled) {
+                Spacer(Modifier.height(10.dp))
+                InfoBanner("Bluetooth is turned off. Enable it in Android settings to scan.")
             }
             if (ui.message.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
@@ -57,21 +71,58 @@ fun BluetoothScanScreen(
             }
             Spacer(Modifier.height(12.dp))
             if (ui.devices.isNotEmpty()) {
-                Text("Devices found", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                Text(
+                    "Devices found (${ui.devices.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
                 Spacer(Modifier.height(8.dp))
                 LazyColumn {
-                    items(ui.devices) { d ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                d.name ?: "Unnamed device",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(d.majorClass, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    items(ui.devices) { device ->
+                        Card(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        device.name ?: "Unnamed device",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        device.majorClass,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    buildString {
+                                        device.address?.let { append("$it  ") }
+                                        if (device.bonded) append("paired  ")
+                                        device.rssi?.let { append("RSSI $it dBm") }
+                                    }.ifBlank { "No address exposed (Android privacy)" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
+                }
+            }
+            if (ui.limitations.isNotEmpty() && !ui.running) {
+                Spacer(Modifier.height(10.dp))
+                ui.limitations.forEach { limitation ->
+                    Text(
+                        "• $limitation",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
                 }
             }
         }

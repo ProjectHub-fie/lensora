@@ -12,9 +12,10 @@ fun AiScanScreen(
 ) {
     CameraScanScreen(
         title = "AI object detection",
-        description = "Runs a real LiteRT model (SSD MobileNet, COCO) fully on-device. " +
-            "It detects common objects - it is NOT a dedicated hidden-camera classifier, " +
-            "and confident detections are only context, never proof.",
+        description = "Runs the bundled LiteRT SSD MobileNet (COCO) model fully on-device and " +
+            "shows real bounding boxes, confidence and inference time. It is a generic object " +
+            "detector, NOT a hidden-camera classifier: detections are context and never raise the " +
+            "camera investigation priority.",
         captureSeconds = 10,
         viewModel = viewModel,
         onBack = onBack,

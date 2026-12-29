@@ -1,6 +1,7 @@
 package com.lensora.app.data.reports
 
 import com.lensora.app.core.common.Formatters
+import com.lensora.app.BuildConfig
 import com.lensora.app.domain.detection.DeviceCapabilities
 import com.lensora.app.domain.detection.DetectionSource
 import com.lensora.app.domain.detection.Finding
@@ -24,10 +25,10 @@ object ReportContentBuilder {
 
     fun build(session: ScanSession, caps: DeviceCapabilities): ReportContent {
         val meta = buildList {
-            add("Application: LENSORA 1.0.0")
+            add("Application: LENSORA ${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})")
             add("Report date: ${Formatters.timestamp(session.startedAt)}")
             add("Duration: ${Formatters.duration(session.durationMs)}")
-            add("Classification: ${session.classification.label}")
+            add("Investigation priority: ${session.classification.label}")
             add("Session ID: ${session.id.take(8)}…")
         }
 
@@ -55,6 +56,21 @@ object ReportContentBuilder {
                     .map { (source, status) ->
                         "${source.label}: ${status.label}"
                     }
+            )
+        )
+
+        sections.add(
+            PdfSection(
+                "How the priority was decided",
+                listOf(
+                    "LOW / MODERATE / HIGH describe investigation priority, never proof.",
+                    "Only observations whose source actually supports a camera finding can raise it.",
+                    "Optical, infrared and AI are correlated as one camera-vision category.",
+                    "AI objects and Bluetooth devices are context only and cannot raise the priority.",
+                    "Weak evidence can never produce HIGH, and a single strong source cannot produce HIGH alone.",
+                    "Confidence is withheld when the hardware or evidence does not justify a number.",
+                    "UNVERIFIED means a capability could not be measured, not that a camera exists."
+                )
             )
         )
 
@@ -105,10 +121,15 @@ object ReportContentBuilder {
         )
     }
 
-    private fun findingToText(f: Finding): String =
-        "[${f.source.label}] ${f.observation} | Status: ${f.investigationStatus.label} | " +
-            (f.confidence?.let { "Confidence ${(it * 100).toInt()}% | " } ?: "") +
-            (f.explanation.take(180))
+    private fun findingToText(f: Finding): String = buildString {
+        append("[${f.source.label}] ${f.observation}")
+        append(" | Priority: ${f.priority.label}")
+        append(" | Hardware: ${f.hardwareStatus.label}")
+        append(" | Status: ${f.investigationStatus.label}")
+        f.confidence?.let { append(" | Heuristic score ${(it * 100).toInt()}% (not a probability)") }
+        if (!f.supportsCameraFinding) append(" | Context only (cannot raise priority)")
+        append(" | Why: ${f.explanation.take(220)}")
+    }
 
     private fun yesNo(v: Boolean): String = if (v) "Yes" else "No"
 }

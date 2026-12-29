@@ -1,6 +1,5 @@
 package com.lensora.app.feature.fullscan
 
-import android.util.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,18 +25,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lensora.app.core.permissions.LensoraPermissions
+import com.lensora.app.core.permissions.rememberCameraPermissionState
 import com.lensora.app.core.permissions.rememberPermissionRequest
 import com.lensora.app.data.camera.CameraFrameBus
-import com.lensora.app.data.camera.LensoraCameraView
-import com.lensora.app.data.camera.rememberCameraHostController
 import com.lensora.app.domain.detection.DetectionSource
 import com.lensora.app.domain.detection.ModuleRunStatus
 import com.lensora.app.domain.usecases.FullScanCoordinator
+import com.lensora.app.feature.camera.ScannerPreview
+import com.lensora.app.feature.camera.rememberCameraController
 import com.lensora.app.feature.components.LensoraButton
 import com.lensora.app.feature.components.ScanTopBar
-import com.lensora.app.feature.components.icon
 import com.lensora.app.feature.components.SecondaryButton
 import com.lensora.app.feature.components.TonedButton
+import com.lensora.app.feature.components.icon
 
 private fun statusColor(status: ModuleRunStatus): Color = when (status) {
     ModuleRunStatus.NOT_STARTED -> Color(0xFF7A8A94)
@@ -59,14 +59,11 @@ fun FullScanScreen(
     val state by viewModel.state.collectAsState()
     val caps = viewModel.caps
     val bus = remember { CameraFrameBus() }
-    val cameraPermission = rememberPermissionRequest(LensoraPermissions.CAMERA)
+    val cameraPermission = rememberCameraPermissionState(autoRequest = false)
     val bluetoothPermission = rememberPermissionRequest(*LensoraPermissions.bluetoothPermissionsForScan())
 
-    val cameraNeeded = caps.hasCamera
-    val bluetoothNeeded = caps.hasBluetooth
-    val ready = (!cameraNeeded || cameraPermission.allGranted) && (!bluetoothNeeded || bluetoothPermission.allGranted)
-
-    val controller = rememberCameraHostController(bus, analysisResolution = Size(640, 480))
+    val cameraReady = caps.hasCamera && cameraPermission.granted
+    val controller = rememberCameraController(bus)
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         ScanTopBar("Full scan", onBack)
@@ -75,13 +72,25 @@ fun FullScanScreen(
                 .weight(0.5f)
                 .fillMaxWidth()
         ) {
-            if (caps.hasCamera && cameraPermission.allGranted && state.phase == FullScanCoordinator.Phase.IDLE) {
-                LensoraCameraView(controller, Modifier.fillMaxSize())
-            } else if (caps.hasCamera && cameraPermission.allGranted) {
-                LensoraCameraView(controller, Modifier.fillMaxSize())
+            if (cameraReady) {
+                ScannerPreview(
+                    controller = controller,
+                    modifier = Modifier.fillMaxSize(),
+                    showScanFrame = true
+                )
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No rear camera available on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        when {
+                            !caps.hasCamera -> "No camera on this device. Camera modules will be marked unsupported."
+                            !cameraPermission.granted ->
+                                "Camera access not granted. Camera modules will be skipped."
+                            else -> "Camera preview unavailable."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
                 }
             }
         }
@@ -92,7 +101,7 @@ fun FullScanScreen(
                 .padding(16.dp)
         ) {
             Text(
-                state.message.ifEmpty { "Check the areas you want to scan." },
+                state.message.ifEmpty { "Checks every detector your hardware supports." },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -101,17 +110,29 @@ fun FullScanScreen(
             Spacer(Modifier.height(12.dp))
             when (state.phase) {
                 FullScanCoordinator.Phase.IDLE -> {
-                    if (!cameraNeeded || cameraPermission.allGranted) {
-                        if (!bluetoothNeeded || bluetoothPermission.allGranted) {
-                            LensoraButton("Start full scan") {
-                                viewModel.start(bus, cameraPermission.allGranted, bluetoothPermission.allGranted)
-                            }
-                        } else {
-                            SecondaryButton("Grant Bluetooth permission") { bluetoothPermission.request() }
+                    if (caps.hasCamera && !cameraPermission.granted) {
+                        SecondaryButton("Grant camera permission") {
+                            cameraPermission.request()
                         }
-                    } else {
-                        SecondaryButton("Grant camera permission") { cameraPermission.request() }
+                        Spacer(Modifier.height(8.dp))
                     }
+                    if (caps.hasBluetooth && !bluetoothPermission.allGranted) {
+                        SecondaryButton("Grant Bluetooth permission") {
+                            bluetoothPermission.request()
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    LensoraButton(
+                        "Start full scan",
+                        enabled = state.phase == FullScanCoordinator.Phase.IDLE,
+                        onClick = {
+                            viewModel.start(
+                                bus,
+                                cameraGranted = cameraReady,
+                                bluetoothGranted = bluetoothPermission.allGranted
+                            )
+                        }
+                    )
                 }
                 FullScanCoordinator.Phase.RUNNING -> {
                     Row(Modifier.fillMaxWidth()) {

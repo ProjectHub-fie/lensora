@@ -19,6 +19,15 @@ data class MagneticSample(
     val timestampMs: Long
 )
 
+/** Real identification of the magnetometer that produced the readings. */
+data class MagneticSensorInfo(
+    val name: String,
+    val vendor: String,
+    val maxRange: Float,
+    val resolution: Float,
+    val powerMilliAmp: Float
+)
+
 @Singleton
 class MagnetometerSampler @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: Context
@@ -27,34 +36,47 @@ class MagnetometerSampler @Inject constructor(
         context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     }
 
-    private val _samples = MutableSharedFlow<MagneticSample>(extraBufferCapacity = 128, replay = 1)
+    private val _samples = MutableSharedFlow<MagneticSample>(extraBufferCapacity = 256, replay = 1)
     val samples: SharedFlow<MagneticSample> = _samples
 
     private var listener: SensorEventListener? = null
 
-    fun isAvailable(): Boolean =
-        sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null
+    fun isAvailable(): Boolean = sensor() != null
 
-    fun start(samplingPeriodUs: Int = SensorManager.SENSOR_DELAY_NORMAL) {
+    fun sensorInfo(): MagneticSensorInfo {
+        val sensor = sensor()
+        return MagneticSensorInfo(
+            name = sensor?.name ?: "Unavailable",
+            vendor = sensor?.vendor ?: "Unavailable",
+            maxRange = sensor?.maximumRange ?: 0f,
+            resolution = sensor?.resolution ?: 0f,
+            powerMilliAmp = sensor?.power ?: 0f
+        )
+    }
+
+    fun start(samplingPeriodUs: Int = SensorManager.SENSOR_DELAY_GAME) {
         if (listener != null) return
-        val l = object : SensorEventListener {
+        val sensor = sensor() ?: return
+        val newListener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 if (event.sensor.type != Sensor.TYPE_MAGNETIC_FIELD) return
                 val x = event.values[0]
                 val y = event.values[1]
                 val z = event.values[2]
-                val mag = sqrt(x * x + y * y + z * z)
-                _samples.tryEmit(MagneticSample(x, y, z, mag, System.currentTimeMillis()))
+                val magnitude = sqrt(x * x + y * y + z * z)
+                _samples.tryEmit(MagneticSample(x, y, z, magnitude, System.currentTimeMillis()))
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
-        listener = l
-        sensorManager.registerListener(l, sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD), samplingPeriodUs)
+        listener = newListener
+        sensorManager.registerListener(newListener, sensor, samplingPeriodUs)
     }
 
     fun stop() {
         listener?.let { sensorManager.unregisterListener(it) }
         listener = null
     }
+
+    private fun sensor(): Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
 }

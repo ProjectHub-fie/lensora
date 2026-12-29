@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
@@ -24,6 +26,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +38,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lensora.app.BuildConfig
 import com.lensora.app.data.ai.LiteRtObjectDetector
 import com.lensora.app.data.local.Sensitivity
@@ -56,6 +62,18 @@ fun SettingsScreen(
     var showLicense by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showClear by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // Returning from "Install unknown apps" must clear "Need permission".
+                viewModel.refreshInstallPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         ScanTopBar("Settings", onBack)
@@ -167,10 +185,24 @@ fun SettingsScreen(
             }
             if (update.needInstallPermission) {
                 Spacer(Modifier.height(8.dp))
+                InfoBanner("Need permission: allow LENSORA to install apps.", Icons.Rounded.Lock)
+                Spacer(Modifier.height(8.dp))
                 SecondaryButton("Allow installing apps") { viewModel.openUnknownSourcesSettings() }
+                Spacer(Modifier.height(6.dp))
+                SecondaryButton("Re-check permission") { viewModel.refreshInstallPermission() }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "After allowing installs, return here and tap 'Download & install' again.",
+                    "Android will return to this screen automatically. The permission state is " +
+                        "re-checked with PackageManager.canRequestPackageInstalls() on every resume, " +
+                        "so the warning disappears as soon as the setting is on.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (update.downloadSha256 != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Verified package: ${update.verifiedPackage}  •  SHA-256 ${update.downloadSha256}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

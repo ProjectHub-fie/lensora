@@ -4,6 +4,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class UpdateInfo(
     val latestVersion: String,
@@ -62,21 +63,63 @@ class UpdateChecker(
         }
     }
 
-    /** Downloads the release APK into [targetDir] and returns the local file. */
-    fun download(apkUrl: String, targetDir: File): File? {
+    data class DownloadedApk(val file: File, val bytes: Long, val sha256: String)
+
+    /**
+     * Downloads the release APK into [targetDir]. The byte count is checked
+     * against Content-Length when the server provides it, and a SHA-256 digest
+     * of the received bytes is returned for display and archival.
+     */
+    fun download(apkUrl: String, targetDir: File): DownloadedApk? {
+        if (!apkUrl.startsWith("https://")) return null
+        var connection: HttpURLConnection? = null
+        val target = File(targetDir, "lensora-update.apk")
+        val temp = File(targetDir, "lensora-update.apk.part")
         return try {
-            val connection = URL(apkUrl).openConnection() as HttpURLConnection
+            connection = URL(apkUrl).openConnection() as HttpURLConnection
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
             connection.setRequestProperty("User-Agent", "LENSORA-android")
             if (connection.responseCode !in 200..299) return null
-            val file = File(targetDir, "lensora-update.apk")
+            val expected = connection.contentLengthLong
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            temp.delete()
             connection.inputStream.use { input ->
-                file.outputStream().use { output -> input.copyTo(output) }
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > 200L * 1024 * 1024) {
+                            temp.delete()
+                            return null
+                        }
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
+                    }
+                }
             }
-            file
+            if (expected > 0 && total != expected) {
+                temp.delete()
+                return null
+            }
+            if (total < 1024) {
+                temp.delete()
+                return null
+            }
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            DownloadedApk(target, total, digest.digest().joinToString("") { "%02x".format(it) })
         } catch (_: Exception) {
+            temp.delete()
             null
+        } finally {
+            connection?.disconnect()
         }
     }
 }

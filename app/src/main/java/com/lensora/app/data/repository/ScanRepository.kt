@@ -8,10 +8,12 @@ import com.lensora.app.domain.detection.ConfidenceTier
 import com.lensora.app.domain.detection.DetectionSource
 import com.lensora.app.domain.detection.EvidenceType
 import com.lensora.app.domain.detection.Finding
+import com.lensora.app.domain.detection.HardwareSupport
 import com.lensora.app.domain.detection.InvestigationStatus
 import com.lensora.app.domain.detection.ModuleRunStatus
 import com.lensora.app.domain.detection.ScanSession
 import com.lensora.app.domain.detection.SessionStatus
+import com.lensora.app.domain.detection.ValidationStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -61,26 +63,6 @@ class ScanRepository @Inject constructor(
                 message = null
             )
         })
-    }
-
-    suspend fun updateSessionStatus(sessionId: String, status: SessionStatus) {
-        dao.insertSession(ScanSessionEntity(
-            id = sessionId,
-            startedAt = System.currentTimeMillis(),
-            finishedAt = System.currentTimeMillis(),
-            durationMs = 0L,
-            status = status.name,
-            classification = ConfidenceTier.UNVERIFIED.name,
-            summary = "",
-            notes = ""
-        ).also { /* no-op anchor */ })
-    }
-
-    suspend fun finalizeSession(
-        sessionId: String,
-        session: ScanSession
-    ) {
-        dao.insertSession(session.toEntity())
     }
 
     suspend fun updateFindingStatus(findingId: String, status: InvestigationStatus) {
@@ -155,6 +137,11 @@ private fun FindingEntity.toDomain(sessionId: String): Finding = Finding(
     explanation = explanation,
     timestamp = timestamp,
     confidence = confidence,
+    priority = runCatching { ValidationStatus.valueOf(priority) }
+        .getOrDefault(ValidationStatus.UNVERIFIED),
+    hardwareStatus = runCatching { HardwareSupport.valueOf(hardwareStatus) }
+        .getOrDefault(HardwareSupport.AVAILABLE),
+    supportsCameraFinding = supportsCameraFinding,
     investigationStatus = runCatching { InvestigationStatus.valueOf(investigationStatus) }
         .getOrDefault(InvestigationStatus.INVESTIGATING),
     deviceInfo = deviceInfo,
@@ -171,6 +158,9 @@ fun Finding.toEntity(sessionId: String): FindingEntity = FindingEntity(
     explanation = explanation,
     timestamp = timestamp,
     confidence = confidence,
+    priority = priority.name,
+    hardwareStatus = hardwareStatus.name,
+    supportsCameraFinding = supportsCameraFinding,
     investigationStatus = investigationStatus.name,
     deviceInfo = deviceInfo,
     coords = coordinates?.let { c ->

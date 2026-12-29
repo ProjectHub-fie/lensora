@@ -1,5 +1,6 @@
 package com.lensora.app.data.reports
 
+import com.lensora.app.BuildConfig
 import com.lensora.app.domain.detection.ConfidenceTier
 import com.lensora.app.domain.detection.DetectionSource
 import com.lensora.app.domain.detection.EvidenceType
@@ -45,7 +46,7 @@ class ReportContentBuilderTest {
     fun `content mentions branding and date`() {
         val content = ReportContentBuilder.build(session, caps)
         assertTrue(content.title.contains("LENSORA"))
-        assertTrue(content.metaLines.any { it.contains("LENSORA 1.0.0") })
+        assertTrue(content.metaLines.any { it.contains("LENSORA ${BuildConfig.VERSION_NAME}") })
         assertTrue(content.sections.any { it.title == "Findings" })
     }
 

@@ -1,6 +1,7 @@
 package com.lensora.app.domain
 
 import com.lensora.app.domain.detection.ConfidenceTier
+import com.lensora.app.domain.detection.ValidationStatus
 import com.lensora.app.domain.scoring.ConfidenceCalibrator
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,6 +29,30 @@ class ConfidenceCalibratorTest {
     @Test
     fun `two categories yield high`() {
         val r = ConfidenceCalibrator.calibrate(2, 3, 0.7f, true)
+        assertEquals(ConfidenceTier.HIGH, r.tier)
+    }
+
+    @Test
+    fun `two non visual categories stay moderate`() {
+        val r = ConfidenceCalibrator.calibrate(
+            independentCategories = 2,
+            totalSupportedCategories = 3,
+            evidenceQuality = 0.7f,
+            strongestCategory = ValidationStatus.MODERATE,
+            hasCameraVisual = false
+        )
+        assertEquals(ConfidenceTier.MODERATE, r.tier)
+    }
+
+    @Test
+    fun `three independent categories reach high without visual evidence`() {
+        val r = ConfidenceCalibrator.calibrate(
+            independentCategories = 3,
+            totalSupportedCategories = 3,
+            evidenceQuality = 0.7f,
+            strongestCategory = ValidationStatus.MODERATE,
+            hasCameraVisual = false
+        )
         assertEquals(ConfidenceTier.HIGH, r.tier)
     }
 

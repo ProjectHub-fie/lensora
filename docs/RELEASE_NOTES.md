@@ -36,3 +36,38 @@ and release APK installation/functionality on hardware.
   signed with the LENSORA certificate.
 * GitHub releases v1.0.0 (now fixed) and v1.0.1 both host the signed APK.
 * Not verified here (needs physical device): live camera frames, package-installer dialog UX.
+
+# LENSORA 1.0.3 – Release notes
+
+* **Detection truthfulness:** removed synthetic/fake readings and placeholder camera detections.
+  Every displayed measurement now comes from camera frames, real network responses, Android
+  sensors, Bluetooth discovery, or on-device LiteRT inference.
+* **Optical scan:** real CameraX frame analysis with local contrast, scan-region and border
+  rejection, lens-like geometry, temporal persistence, candidate coordinates and reasons.
+* **IR scan:** real frame analysis that requires a magenta (blue + red) transient, rejects
+  visible red-only remote light, reports IR-cut limitations, and provides a measured
+  TV-remote sensitivity test.
+* **AI recognition:** verified bundled SSD MobileNet COCO LiteRT model, runtime tensor-shape
+  validation, real bounding boxes/confidence/inference time, and explicit unavailable/error states.
+* **Network, magnetic and Bluetooth:** real local-network discovery, magnetometer samples and
+  Bluetooth discovery; unknown devices and anomalies are not called cameras.
+* **Camera interface:** shared CameraX preview with live preview, front/rear switching,
+  flash control with support checks, and an animated teal scanning frame on both camera scanners.
+* **Permissions:** explicit, lifecycle-safe CAMERA requests with first-denial/permanent-denial
+  handling, Settings return refresh, and CameraX initialized only after a confirmed grant.
+* **In-app updates:** real install-permission synchronization on ON_RESUME, APK package/signature/
+  version verification, FileProvider installer launch, and installer result handling.
+* **Evidence fusion:** correlated camera modules count once; LOW / MODERATE / HIGH / UNVERIFIED
+  are investigation priorities, not proof of a hidden camera.
+
+**Verified in this build**
+* `testDebugUnitTest`: 47 tests, 0 failures.
+* `lintRelease`: 0 errors.
+* `assembleRelease`: signed APK built.
+* No physical Android device was available; live camera, sensor, Bluetooth, installer and
+  permission-dialog behavior still require hardware validation.
+
+**Signing**
+* This build is signed with the release keystore available in this environment. Its certificate
+  differs from the v1.0.0–v1.0.2 releases, so it cannot replace those installs in place. The
+  original release keystore must be restored before publishing an in-app update.

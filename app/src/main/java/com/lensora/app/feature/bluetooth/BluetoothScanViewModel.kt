@@ -7,9 +7,6 @@ import com.lensora.app.data.local.SettingsRepository
 import com.lensora.app.data.repository.DeviceCapabilitiesProvider
 import com.lensora.app.data.repository.ScanRepository
 import com.lensora.app.domain.detection.DetectionSource
-import com.lensora.app.domain.detection.Evidence
-import com.lensora.app.domain.detection.EvidenceType
-import com.lensora.app.domain.detection.ModuleOutcome
 import com.lensora.app.domain.detection.ModuleRunStatus
 import com.lensora.app.domain.detection.ScanSession
 import com.lensora.app.domain.detection.SessionStatus
@@ -37,6 +34,9 @@ class BluetoothScanViewModel @Inject constructor(
     data class UiState(
         val running: Boolean = false,
         val devices: List<DiscoveredBluetoothDevice> = emptyList(),
+        val limitations: List<String> = emptyList(),
+        val adapterAvailable: Boolean = true,
+        val adapterEnabled: Boolean = true,
         val finished: Boolean = false,
         val sessionId: String? = null,
         val message: String = ""
@@ -51,31 +51,31 @@ class BluetoothScanViewModel @Inject constructor(
         job = viewModelScope.launch {
             val settings = settingsRepository.settings.first()
             val startedAt = System.currentTimeMillis()
-            _ui.update { it.copy(running = true, devices = emptyList(), finished = false) }
-            val outcome = bluetoothUseCase.run(settings.bluetoothScanTimeoutMs)
-            val devices: List<DiscoveredBluetoothDevice>
-            val evidence: List<Evidence>
-            when (outcome) {
-                is ModuleOutcome.Completed -> {
-                    devices = outcome.evidence.mapNotNull { ev ->
-                        val name = Regex("'([^']*)'").find(ev.observation)?.groupValues?.getOrNull(1)
-                        val major = ev.deviceInfo?.let { Regex("major=([^ ]+)").find(it)?.groupValues?.getOrNull(1) } ?: "Unknown"
-                        DiscoveredBluetoothDevice(name = name, address = null, majorClass = major, bonded = false, rssi = null)
-                    }
-                    evidence = outcome.evidence
-                }
-                else -> {
-                    devices = emptyList()
-                    evidence = emptyList()
-                }
+            _ui.update { it.copy(running = true, devices = emptyList(), finished = false, message = "") }
+            val outcome = bluetoothUseCase.execute(settings.bluetoothScanTimeoutMs)
+            val result = outcome.result
+            _ui.update {
+                it.copy(
+                    running = false,
+                    devices = result.devices,
+                    limitations = result.limitations,
+                    adapterAvailable = result.adapterAvailable,
+                    adapterEnabled = result.adapterEnabled
+                )
             }
-            _ui.update { it.copy(running = false, devices = devices) }
+
             val caps = capabilitiesProvider.get()
             val moduleStatus = DetectionSource.entries.associateWith { ModuleRunStatus.NOT_STARTED }.toMap() +
-                (DetectionSource.BLUETOOTH to ModuleRunStatus.COMPLETED)
-            val out = fusionEngine.fuse(FusionInput(evidence, caps, moduleStatus), "pending")
+                (DetectionSource.BLUETOOTH to if (!result.adapterAvailable) {
+                    ModuleRunStatus.UNSUPPORTED
+                } else {
+                    ModuleRunStatus.COMPLETED
+                })
+            val sessionId = java.util.UUID.randomUUID().toString()
+            val out = fusionEngine.fuse(FusionInput(outcome.evidence, caps, moduleStatus), sessionId)
             val now = System.currentTimeMillis()
             val session = ScanSession(
+                id = sessionId,
                 startedAt = startedAt,
                 finishedAt = now,
                 durationMs = now - startedAt,
@@ -86,11 +86,13 @@ class BluetoothScanViewModel @Inject constructor(
                 moduleStatus = moduleStatus
             )
             scanRepository.insert(session)
-            val msg = when (outcome) {
-                is ModuleOutcome.Completed -> outcome.summary
-                else -> "Bluetooth scan could not run."
+            _ui.update {
+                it.copy(
+                    finished = true,
+                    sessionId = session.id,
+                    message = outcome.summary
+                )
             }
-            _ui.update { it.copy(finished = true, sessionId = session.id, message = msg) }
         }
     }
 }

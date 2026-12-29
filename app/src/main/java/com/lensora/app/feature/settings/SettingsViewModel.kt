@@ -10,6 +10,8 @@ import com.lensora.app.data.local.ThemeMode
 import com.lensora.app.data.local.UserSettings
 import com.lensora.app.data.repository.ScanRepository
 import com.lensora.app.data.updates.ApkInstaller
+import com.lensora.app.data.updates.ApkVerifier
+import com.lensora.app.data.updates.InstallLaunch
 import com.lensora.app.data.updates.UpdateChecker
 import com.lensora.app.data.updates.isNewerVersion
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -31,7 +34,9 @@ data class UpdateUiState(
     val latestVersion: String? = null,
     val needInstallPermission: Boolean = false,
     val message: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val verifiedPackage: String? = null,
+    val downloadSha256: String? = null
 )
 
 @HiltViewModel
@@ -75,17 +80,28 @@ class SettingsViewModel @Inject constructor(
             } else {
                 latestApkUrl = info.apkUrl
                 val newer = isNewerVersion(BuildConfig.VERSION_NAME, info.latestVersion)
+                val canInstall = ApkInstaller(context).canRequestInstalls()
                 _update.value = UpdateUiState(
                     latestVersion = info.latestVersion,
                     updateAvailable = newer,
+                    needInstallPermission = newer && !canInstall,
                     message = if (newer) "LENSORA ${info.latestVersion} is available." else "You are up to date (${BuildConfig.VERSION_NAME})."
                 )
             }
         }
     }
 
+    /** Re-reads the real Android install permission (never a cached value). */
+    fun refreshInstallPermission() {
+        val canInstall = ApkInstaller(context).canRequestInstalls()
+        _update.update { current ->
+            current.copy(needInstallPermission = !canInstall && current.updateAvailable)
+        }
+    }
+
     fun openUnknownSourcesSettings() {
         ApkInstaller(context).openUnknownSourcesSettings()
+        refreshInstallPermission()
     }
 
     fun downloadAndInstall() {
@@ -93,7 +109,8 @@ class SettingsViewModel @Inject constructor(
         val apkUrl = latestApkUrl ?: return
         viewModelScope.launch {
             _update.value = _update.value.copy(downloading = true, error = null, message = null)
-            if (!ApkInstaller(context).canRequestInstalls()) {
+            val installer = ApkInstaller(context)
+            if (!installer.canRequestInstalls()) {
                 _update.value = _update.value.copy(
                     downloading = false,
                     needInstallPermission = true,
@@ -101,17 +118,43 @@ class SettingsViewModel @Inject constructor(
                 )
                 return@launch
             }
-            val file = withContext(Dispatchers.IO) { UpdateChecker().download(apkUrl, context.cacheDir) }
-            if (file == null) {
-                _update.value = _update.value.copy(downloading = false, error = "Download failed. Check your connection and try again.")
+            val downloaded = withContext(Dispatchers.IO) { UpdateChecker().download(apkUrl, context.cacheDir) }
+            if (downloaded == null) {
+                _update.value = _update.value.copy(
+                    downloading = false,
+                    error = "Download failed or was incomplete. Check your connection and try again."
+                )
                 return@launch
             }
-            _update.value = _update.value.copy(downloading = false, message = "Preparing installation of ${version}…")
-            val started = withContext(Dispatchers.IO) { ApkInstaller(context).install(file, 1001) }
-            _update.value = if (started) {
-                _update.value.copy(message = "Installing ${version}. Confirm on the system prompt.")
-            } else {
-                _update.value.copy(error = "Could not start the installer. Try checking 'Allow apps from this source' and retry.")
+            val verification = withContext(Dispatchers.IO) {
+                ApkVerifier.verify(context, downloaded.file)
+            }
+            if (!verification.valid) {
+                _update.value = _update.value.copy(
+                    downloading = false,
+                    error = "Downloaded update rejected: ${verification.reason}"
+                )
+                return@launch
+            }
+            _update.value = _update.value.copy(
+                downloading = false,
+                verifiedPackage = verification.packageName,
+                downloadSha256 = downloaded.sha256,
+                message = "Verified ${verification.versionName} " +
+                    "(${downloaded.bytes / 1024} KB, SHA-256 ${downloaded.sha256.take(12)}…). " +
+                    "Opening the Android installer…"
+            )
+            when (val launch = withContext(Dispatchers.Main) { installer.launchInstaller(downloaded.file) }) {
+                InstallLaunch.Started -> _update.value = _update.value.copy(
+                    message = "Installing ${version}. Confirm on the Android system prompt."
+                )
+                InstallLaunch.NeedPermission -> _update.value = _update.value.copy(
+                    needInstallPermission = true,
+                    error = "Android still reports that LENSORA may not install apps."
+                )
+                is InstallLaunch.Failed -> _update.value = _update.value.copy(
+                    error = "Could not start the installer: ${launch.reason}"
+                )
             }
         }
     }

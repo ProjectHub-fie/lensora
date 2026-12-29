@@ -116,22 +116,23 @@ fun ResultsScreen(
                         onClick = { viewModel.generateReport() }
                     )
                     Spacer(Modifier.width(10.dp))
-                    SecondaryButton("Share") {
-                        val file = ui.reportFile
-                        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                        if (file != null) {
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/pdf"
-                                putExtra(Intent.EXTRA_STREAM, androidx.core.content.FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    file
-                                ))
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(share, "Share LENSORA report"))
+                    SecondaryButton(
+                        "Share",
+                        modifier = Modifier.weight(1f),
+                        enabled = ui.reportFile != null
+                    ) {
+                        val file = ui.reportFile ?: return@SecondaryButton
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file
+                        )
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        "".let { intent }
+                        context.startActivity(Intent.createChooser(share, "Share LENSORA report"))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -203,6 +204,28 @@ private fun FindingCard(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Priority: ${finding.priority.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = priorityColor(finding),
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Hardware: ${finding.hardwareStatus.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (!finding.supportsCameraFinding) {
+                Text(
+                    "Context only - this observation cannot raise the investigation priority.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Text(
                 finding.observation,
@@ -217,6 +240,14 @@ private fun FindingCard(
                     color = MaterialTheme.colorScheme.outline
                 )
             }
+            if (finding.explanation.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Why it was flagged: ${finding.explanation}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             finding.limitations?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -228,13 +259,22 @@ private fun FindingCard(
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                 StatusChip("Investigating", finding.investigationStatus == InvestigationStatus.INVESTIGATING) { onStatus(InvestigationStatus.INVESTIGATING) }
-                StatusChip("Confirmed", finding.investigationStatus == InvestigationStatus.CONFIRMED) { onStatus(InvestigationStatus.CONFIRMED) }
+                StatusChip("Manually confirmed", finding.investigationStatus == InvestigationStatus.CONFIRMED) { onStatus(InvestigationStatus.CONFIRMED) }
                 StatusChip("False pos.", finding.investigationStatus == InvestigationStatus.FALSE_POSITIVE) { onStatus(InvestigationStatus.FALSE_POSITIVE) }
                 StatusChip("Dismissed", finding.investigationStatus == InvestigationStatus.DISMISSED) { onStatus(InvestigationStatus.DISMISSED) }
             }
         }
     }
 }
+
+@Composable
+private fun priorityColor(finding: Finding): androidx.compose.ui.graphics.Color =
+    when (finding.priority.name) {
+        "STRONG" -> MaterialTheme.colorScheme.error
+        "MODERATE" -> MaterialTheme.colorScheme.primary
+        "WEAK" -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.outline
+    }
 
 @Composable
 private fun StatusChip(label: String, selected: Boolean, onClick: () -> Unit) {

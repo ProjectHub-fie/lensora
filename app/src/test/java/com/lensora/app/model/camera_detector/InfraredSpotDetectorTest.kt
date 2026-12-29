@@ -30,6 +30,26 @@ class InfraredSpotDetectorTest {
     }
 
     @Test
+    fun `a pure blue LED is not an IR signature`() {
+        val spots = InfraredSpotDetector()
+            .detect(frameWithMagentaBlob(100, 80, 0xFF0000FF.toInt()), 100, 80)
+        assertTrue("blue LEDs lack the red-over-green IR leak", spots.isEmpty())
+    }
+
+    @Test
+    fun `a pure red LED is not an IR signature`() {
+        val spots = InfraredSpotDetector()
+            .detect(frameWithMagentaBlob(100, 80, 0xFFFF0000.toInt()), 100, 80)
+        assertTrue(spots.isEmpty())
+    }
+
+    @Test
+    fun `a uniformly tinted frame is not a point emitter`() {
+        val rgb = IntArray(100 * 80) { magentaRgb }
+        assertTrue(InfraredSpotDetector().detect(rgb, 100, 80).isEmpty())
+    }
+
+    @Test
     fun `uniform dark scene yields no candidates`() {
         val rgb = IntArray(100 * 80) { 0xFF202020.toInt() }
         assertTrue(InfraredSpotDetector().detect(rgb, 100, 80).isEmpty())
