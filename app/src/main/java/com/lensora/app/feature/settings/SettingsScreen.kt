@@ -35,10 +35,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lensora.app.BuildConfig
 import com.lensora.app.data.ai.LiteRtObjectDetector
 import com.lensora.app.data.local.Sensitivity
 import com.lensora.app.data.local.ThemeMode
 import com.lensora.app.feature.components.InfoBanner
+import com.lensora.app.feature.components.LensoraButton
 import com.lensora.app.feature.components.ScanTopBar
 import com.lensora.app.feature.components.SectionHeader
 import com.lensora.app.feature.components.SecondaryButton
@@ -49,6 +51,7 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsState()
+    val update by viewModel.update.collectAsState()
     val context = LocalContext.current
     var showLicense by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
@@ -130,6 +133,56 @@ fun SettingsScreen(
                 )
             }
 
+            SectionHeader("Software updates")
+            Text(
+                "Installed version: ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton(if (update.checking) "Checking…" else "Check for updates", enabled = !update.checking) {
+                viewModel.checkForUpdates()
+            }
+            if (update.message != null) {
+                Spacer(Modifier.height(8.dp))
+                InfoBanner(update.message!!)
+            }
+            if (update.error != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    update.error!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            if (update.downloading) {
+                Spacer(Modifier.height(8.dp))
+                Text("Downloading…", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            if (update.updateAvailable) {
+                Spacer(Modifier.height(8.dp))
+                LensoraButton("Download & install ${update.latestVersion}", enabled = !update.downloading && !update.checking) {
+                    viewModel.downloadAndInstall()
+                }
+            }
+            if (update.needInstallPermission) {
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton("Allow installing apps") { viewModel.openUnknownSourcesSettings() }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "After allowing installs, return here and tap 'Download & install' again.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Updates are fetched from the LENSORA release feed only when you tap 'Check for updates'.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
+
             SectionHeader("Data & privacy")
             InfoBanner(
                 "All scans, findings and reports are stored only on this device. " +
@@ -145,7 +198,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "LENSORA 1.0.0",
+                    "LENSORA ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
