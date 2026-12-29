@@ -67,7 +67,10 @@ and release APK installation/functionality on hardware.
 * No physical Android device was available; live camera, sensor, Bluetooth, installer and
   permission-dialog behavior still require hardware validation.
 
-**Signing**
-* This build is signed with the release keystore available in this environment. Its certificate
-  differs from the v1.0.0–v1.0.2 releases, so it cannot replace those installs in place. The
-  original release keystore must be restored before publishing an in-app update.
+**Signing identity change**
+* This build uses a new LENSORA release certificate (SHA-256
+  `24877ca0dc1b13d4280c616c0e725a3d1bcc2f22cc39b7d76a23679f1b1f9a37`). The identity
+  change is deliberate and authorized for 1.0.3.
+* It cannot install over v1.0.0–v1.0.2 in place. Existing users must uninstall the old app
+  before installing this APK. The in-app updater will reject the download because Android
+  requires a matching certificate. Future releases use this new identity.

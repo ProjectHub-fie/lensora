@@ -12,7 +12,10 @@
 keystore.properties
 /app/src/main/assets/models/*.tflite
 /.kotlin/
+/.release-workflow/
 
 # Release signing material stays out of version control
 *.jks
 /keystore/
+
+__pycache__/

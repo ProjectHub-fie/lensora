@@ -53,14 +53,25 @@ app/src/main/java/com/lensora/app/
 
 ## Build
 
-Requirements: JDK 17+, Android SDK (compileSdk 35), Gradle 8.11.1 (wrapper included).
+Requirements: JDK 17–23, Android SDK (compileSdk 35), Gradle 8.11.1 (wrapper included).
+
+The supported build entry point is the staged workflow:
 
 ```bash
-./gradlew assembleDebug          # debug APK →
-                                 # app/build/outputs/apk/debug/app-debug.apk
-./gradlew assembleRelease        # signed release APK →
-                                 # app/build/outputs/apk/release/app-release.apk
-./gradlew testDebugUnitTest      # run the 23 unit tests
+python3 scripts/release_workflow.py debug      # quick debug APK, never published
+python3 scripts/release_workflow.py release    # validated signed release APK
+python3 scripts/release_workflow.py publish    # validated APK + GitHub release
+```
+
+`make debug`, `make release`, and `make publish` are shortcuts. See
+[`docs/BUILD_WORKFLOW.md`](docs/BUILD_WORKFLOW.md) for the stage contract.
+
+Manual Gradle commands remain available:
+
+```bash
+./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease        # app/build/outputs/apk/release/app-release.apk
+./gradlew test                   # JVM unit tests
 ```
 
 ### Release signing
@@ -83,6 +94,9 @@ keytool -genkeypair -v -keystore keystore/lensora-release.keystore -alias lensor
 ```
 
 If `keystore.properties` is absent, the release build falls back to the debug signing config.
+The workflow rejects a debug certificate for release builds and compares the release certificate
+with the latest published release. A certificate change requires
+`--allow-new-signing-identity`; the release notes then carry a breaking-change warning.
 
 ### Install
 
@@ -111,7 +125,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 ## Testing
 
-23 JVM unit tests cover: bright-blob detector (circle detection / dark scenes / bar rejection /
+47 JVM unit tests cover: bright-blob detector (circle detection / dark scenes / bar rejection /
 Otsu), infrared colour detector, RGB→gray + resize, temporal stability, evidence fusion
 (correlated dedup, independent categories, unverified fallback), confidence calibration, and
 PDF report content.
